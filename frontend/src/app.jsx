@@ -18,7 +18,7 @@ import {
 
 import "./app.css";
 
-const API_URL = import.meta.env.VITE_API_URL || "https://ai-video-summarizer-l1ti.onrender.com/";
+const API_URL = import.meta.env.VITE_API_URL || "https://ai-video-summarizer-l1ti.onrender.com";
 const ALLOWED_EXTENSIONS = [".mp4", ".mov", ".avi", ".mkv", ".webm"];
 
 function App() {
