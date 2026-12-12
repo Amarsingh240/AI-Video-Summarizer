@@ -19,6 +19,7 @@ app = FastAPI(title="VideoMind AI")
 _default_origins = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
+    "https://ai-video-summarizer-1-7t0b.onrender.com",
 ]
 _env_origins = os.getenv("ALLOWED_ORIGINS", "")
 _extra_origins = [o.strip() for o in _env_origins.split(",") if o.strip()]
