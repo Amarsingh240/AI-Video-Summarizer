@@ -1,6 +1,8 @@
-
 fastapi
 uvicorn[standard]
 python-multipart
-openai
 python-dotenv
+imageio-ffmpeg
+faster-whisper
+google-genai
+requests

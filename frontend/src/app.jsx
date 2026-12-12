@@ -18,7 +18,8 @@ import {
 
 import "./app.css";
 
-const API_URL = "http://127.0.0.1:8002";
+const API_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8002";
+const ALLOWED_EXTENSIONS = [".mp4", ".mov", ".avi", ".mkv", ".webm"];
 
 function App() {
   const [video, setVideo] = useState(null);
@@ -26,6 +27,7 @@ function App() {
   const [summary, setSummary] = useState("");
   const [transcript, setTranscript] = useState("");
   const [loading, setLoading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
 
@@ -34,8 +36,13 @@ function App() {
 
     if (!file) return;
 
-    if (!file.type.startsWith("video/")) {
-      setError("Please select a valid video file.");
+    const fileName = file.name.toLowerCase();
+    const hasAllowedExtension = ALLOWED_EXTENSIONS.some((ext) =>
+      fileName.endsWith(ext)
+    );
+
+    if (!file.type.startsWith("video/") && !hasAllowedExtension) {
+      setError("Please select a valid video file (MP4, MOV, AVI, MKV, or WEBM).");
       return;
     }
 
@@ -76,6 +83,7 @@ function App() {
     }
 
     setLoading(true);
+    setUploadProgress(0);
     setError("");
     setSuccess(false);
     setSummary("");
@@ -85,18 +93,47 @@ function App() {
       const formData = new FormData();
       formData.append("file", video);
 
-      const response = await fetch(`${API_URL}/summarize`, {
-        method: "POST",
-        body: formData,
+      const data = await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", `${API_URL}/summarize`);
+
+        xhr.upload.onprogress = (event) => {
+          if (event.lengthComputable) {
+            const percent = Math.round((event.loaded / event.total) * 100);
+            setUploadProgress(percent);
+          }
+        };
+
+        xhr.onload = () => {
+          let parsed = null;
+          try {
+            parsed = JSON.parse(xhr.responseText);
+          } catch {
+            // Non-JSON response (e.g., 502/504 gateway error)
+          }
+
+          if (xhr.status >= 200 && xhr.status < 300 && parsed) {
+            resolve(parsed);
+          } else {
+            reject(
+              new Error(
+                parsed?.detail ||
+                  `Server error (${xhr.status}): Unable to summarize the video.`
+              )
+            );
+          }
+        };
+
+        xhr.onerror = () => {
+          reject(
+            new Error(
+              "Cannot connect to the backend. Make sure the API server is running."
+            )
+          );
+        };
+
+        xhr.send(formData);
       });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(
-          data.detail || "Unable to summarize the video."
-        );
-      }
 
       setSummary(data.summary || "No summary was generated.");
       setTranscript(data.transcript || "");
@@ -313,7 +350,9 @@ ${transcript}
               {loading ? (
                 <>
                   <Loader2 size={18} />
-                  Processing Video...
+                  {uploadProgress < 100
+                    ? `Uploading (${uploadProgress}%)...`
+                    : "Processing Video..."}
                 </>
               ) : (
                 <>
@@ -328,10 +367,15 @@ ${transcript}
             <div className="processing-message">
               <Loader2 size={22} />
               <div>
-                <h3>AI is analyzing your video</h3>
+                <h3>
+                  {uploadProgress < 100
+                    ? `Uploading video (${uploadProgress}%)...`
+                    : "AI is analyzing your video"}
+                </h3>
                 <p>
-                  Extracting audio, transcribing speech and generating
-                  your summary. This may take a few minutes.
+                  {uploadProgress < 100
+                    ? "Sending your video to the backend server."
+                    : "Extracting audio, transcribing speech and generating your summary. This may take a few minutes."}
                 </p>
               </div>
             </div>

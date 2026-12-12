@@ -5,20 +5,27 @@ import time
 import traceback
 from pathlib import Path
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from video_processor import extract_audio
 from summarizer import transcribe_audio, generate_summary
 
+load_dotenv()
+
 app = FastAPI(title="VideoMind AI")
+
+_default_origins = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+_env_origins = os.getenv("ALLOWED_ORIGINS", "")
+_extra_origins = [o.strip() for o in _env_origins.split(",") if o.strip()]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
+    allow_origins=_default_origins + _extra_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -70,6 +77,12 @@ async def summarize_video(file: UploadFile = File(...)):
                 detail="Uploaded video is empty."
             )
 
+        if len(content) > 100 * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail="Video must be smaller than 100 MB."
+            )
+
         with tempfile.NamedTemporaryFile(
             delete=False,
             suffix=extension
@@ -84,13 +97,19 @@ async def summarize_video(file: UploadFile = File(...)):
 
         extract_audio(video_path, audio_path)
 
+        if os.path.getsize(audio_path) > 25 * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail="Extracted audio exceeds 25 MB limit. Try a shorter video."
+            )
+
         print(
             f"[1/3] Audio extraction complete: {time.time() - stage:.1f}s",
             flush=True
         )
 
         stage = time.time()
-        print("[2/3] Starting Whisper transcription...", flush=True)
+        print("[2/3] Starting faster-whisper transcription...", flush=True)
 
         transcript = transcribe_audio(audio_path)
 
@@ -108,7 +127,7 @@ async def summarize_video(file: UploadFile = File(...)):
             )
 
         stage = time.time()
-        print("[3/3] Generating summary with Ollama...", flush=True)
+        print("[3/3] Generating summary with Gemini...", flush=True)
 
         summary = generate_summary(transcript)
 
