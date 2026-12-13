@@ -1,3 +1,5 @@
+import os
+import time
 import av
 
 _original_av_open = av.open
@@ -20,19 +22,36 @@ MAX_CHUNK_CHARS = 24000
 def get_whisper_model() -> WhisperModel:
     global _whisper_model
     if _whisper_model is None:
+        model_name = os.getenv("WHISPER_MODEL", "tiny").strip() or "tiny"
+        compute_type = os.getenv("WHISPER_COMPUTE_TYPE", "int8").strip() or "int8"
+        cpu_threads = int(os.getenv("WHISPER_CPU_THREADS", "2"))
+
+        print(
+            f"[WHISPER] Model loading (model={model_name}, compute_type={compute_type}, cpu_threads={cpu_threads})...",
+            flush=True,
+        )
         _whisper_model = WhisperModel(
-            "base",
+            model_name,
             device="cpu",
-            compute_type="int8",
+            compute_type=compute_type,
+            cpu_threads=cpu_threads,
         )
     return _whisper_model
 
 
 def transcribe_audio(audio_path: str) -> str:
+    start = time.time()
     model = get_whisper_model()
-    segments, _ = model.transcribe(audio_path, beam_size=5)
-    transcript = " ".join(segment.text.strip() for segment in segments if segment.text)
-    return transcript.strip()
+    print("[WHISPER] Transcription started.", flush=True)
+
+    segments, _ = model.transcribe(audio_path, beam_size=1)
+    transcript = " ".join(segment.text.strip() for segment in segments if segment.text).strip()
+
+    print(
+        f"[WHISPER] Transcription completed ({time.time() - start:.1f}s, {len(transcript)} chars).",
+        flush=True,
+    )
+    return transcript
 
 
 def _chunk_text(text: str, max_chars: int = MAX_CHUNK_CHARS) -> list[str]:
@@ -57,32 +76,47 @@ def generate_summary(transcript: str) -> str:
     if not cleaned:
         raise ValueError("Transcript is empty; cannot generate summary.")
 
+    start = time.time()
+    print("[GEMINI] Summary generation started.", flush=True)
+
     chunks = _chunk_text(cleaned)
 
     if len(chunks) == 1:
         prompt = f"""You are VideoMind, an accurate AI video summarization assistant.
 
-Summarize the following transcript without inventing facts.
+Summarize the ENTIRE transcript below from beginning to end without inventing facts.
+Make sure to cover EVERY major topic and section discussed in the video (beginning, middle, and end), without omitting any distinct subject.
 
 Return your answer in this exact structure:
 
-MAIN TOPIC:
-One clear sentence describing the main topic.
+VIDEO OVERVIEW:
+A concise overview covering all major topics discussed in the video.
 
-KEY POINTS:
-- Important point 1
-- Important point 2
-- Important point 3
+MAIN KEY POINTS:
+- Key point 1 (cover all major topics)
+- Key point 2
+- Key point 3
+- Add additional bullet points if needed to cover every topic
 
-IMPORTANT DETAILS:
-Concise paragraph covering key supporting details.
+IMPORTANT CONCEPTS:
+- Concept 1: brief explanation
+- Concept 2: brief explanation
+
+DETAILED EXPLANATION:
+A clear, well-organized explanation covering each major topic from the transcript in order.
+
+IMPORTANT TAKEAWAYS:
+- Practical takeaway 1
+- Practical takeaway 2
 
 CONCLUSION:
-Brief concluding takeaway.
+Brief concluding summary tying all topics together.
 
 TRANSCRIPT:
 {chunks[0]}"""
-        return generate_text_with_fallback(prompt)
+        result = generate_text_with_fallback(prompt)
+        print(f"[GEMINI] Summary generation completed ({time.time() - start:.1f}s).", flush=True)
+        return result
 
     partial_summaries: list[str] = []
     for idx, chunk in enumerate(chunks, start=1):
@@ -96,23 +130,35 @@ TRANSCRIPT:
     final_prompt = f"""You are VideoMind, an accurate AI video summarization assistant.
 
 Combine these section summaries into one cohesive final summary without inventing facts.
+Make sure to cover EVERY major topic from all sections (beginning, middle, and end), without omitting any distinct subject.
 
 Return your answer in this exact structure:
 
-MAIN TOPIC:
-One clear sentence describing the main topic.
+VIDEO OVERVIEW:
+A concise overview covering all major topics discussed in the video.
 
-KEY POINTS:
-- Important point 1
-- Important point 2
-- Important point 3
+MAIN KEY POINTS:
+- Key point 1 (cover all major topics)
+- Key point 2
+- Key point 3
+- Add additional bullet points if needed to cover every topic
 
-IMPORTANT DETAILS:
-Concise paragraph covering key supporting details.
+IMPORTANT CONCEPTS:
+- Concept 1: brief explanation
+- Concept 2: brief explanation
+
+DETAILED EXPLANATION:
+A clear, well-organized explanation covering each major topic from the transcript in order.
+
+IMPORTANT TAKEAWAYS:
+- Practical takeaway 1
+- Practical takeaway 2
 
 CONCLUSION:
-Brief concluding takeaway.
+Brief concluding summary tying all topics together.
 
 SECTION SUMMARIES:
 {combined}"""
-    return generate_text_with_fallback(final_prompt)
+    result = generate_text_with_fallback(final_prompt)
+    print(f"[GEMINI] Summary generation completed ({time.time() - start:.1f}s).", flush=True)
+    return result

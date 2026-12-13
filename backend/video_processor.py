@@ -1,5 +1,6 @@
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 
@@ -15,7 +16,9 @@ def _get_ffmpeg_executable() -> str:
         return "ffmpeg"
 
 
-def extract_audio(video_path: str, audio_path: str):
+def extract_audio(video_path: str, audio_path: str) -> str:
+    start = time.time()
+    print("[FFMPEG] Audio extraction started.", flush=True)
     ffmpeg_bin = _get_ffmpeg_executable()
 
     command = [
@@ -25,7 +28,7 @@ def extract_audio(video_path: str, audio_path: str):
         "-vn",
         "-ac", "1",
         "-ar", "16000",
-        "-b:a", "64k",
+        "-b:a", "48k",
         audio_path,
     ]
 
@@ -36,12 +39,17 @@ def extract_audio(video_path: str, audio_path: str):
     )
 
     if result.returncode != 0:
-        stderr_tail = (result.stderr or "").strip()[-300:]
+        stderr = result.stderr or ""
+        if "does not contain any stream" in stderr or "Output file #0 does not contain any stream" in stderr:
+            raise RuntimeError("No audio track found in the uploaded video.")
+        stderr_tail = stderr.strip()[-300:]
         raise RuntimeError(
-            f"Audio extraction failed. Check FFmpeg installation. {stderr_tail}".strip()
+            f"Audio extraction failed. The video may be corrupt or unsupported. {stderr_tail}".strip()
         )
 
-    if not Path(audio_path).exists():
-        raise RuntimeError("Audio file was not generated.")
+    audio_file = Path(audio_path)
+    if not audio_file.exists() or audio_file.stat().st_size == 0:
+        raise RuntimeError("Audio file was not generated (video may have no audio).")
 
+    print(f"[FFMPEG] Audio extraction completed ({time.time() - start:.1f}s).", flush=True)
     return audio_path

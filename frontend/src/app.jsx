@@ -1,5 +1,5 @@
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Upload,
   Sparkles,
@@ -18,7 +18,7 @@ import {
 
 import "./app.css";
 
-const API_URL = import.meta.env.VITE_API_URL || "https://ai-video-summarizer-l1ti.onrender.com";
+const API_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8002";
 const ALLOWED_EXTENSIONS = [".mp4", ".mov", ".avi", ".mkv", ".webm"];
 
 function App() {
@@ -28,8 +28,19 @@ function App() {
   const [transcript, setTranscript] = useState("");
   const [loading, setLoading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [stageMessage, setStageMessage] = useState("");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
+
+  const pollTimerRef = useRef(null);
+  const xhrRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+      if (xhrRef.current) xhrRef.current.abort();
+    };
+  }, []);
 
   const handleUpload = (event) => {
     const file = event.target.files?.[0];
@@ -77,13 +88,20 @@ function App() {
   };
 
   const handleSummarize = async () => {
+    if (loading) return;
     if (!video) {
       setError("Please upload a video first.");
       return;
     }
 
+    if (pollTimerRef.current) {
+      clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+
     setLoading(true);
     setUploadProgress(0);
+    setStageMessage("Uploading video...");
     setError("");
     setSuccess(false);
     setSummary("");
@@ -93,14 +111,18 @@ function App() {
       const formData = new FormData();
       formData.append("file", video);
 
-      const data = await new Promise((resolve, reject) => {
+      const jobInit = await new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
+        xhrRef.current = xhr;
         xhr.open("POST", `${API_URL}/summarize`);
 
         xhr.upload.onprogress = (event) => {
           if (event.lengthComputable) {
             const percent = Math.round((event.loaded / event.total) * 100);
             setUploadProgress(percent);
+            if (percent === 100) {
+              setStageMessage("Upload complete. Starting processing...");
+            }
           }
         };
 
@@ -109,16 +131,16 @@ function App() {
           try {
             parsed = JSON.parse(xhr.responseText);
           } catch {
-            // Non-JSON response (e.g., 502/504 gateway error)
+            // Non-JSON response
           }
 
-          if (xhr.status >= 200 && xhr.status < 300 && parsed) {
+          if (xhr.status >= 200 && xhr.status < 300 && parsed?.job_id) {
             resolve(parsed);
           } else {
             reject(
               new Error(
                 parsed?.detail ||
-                  `Server error (${xhr.status}): Unable to summarize the video.`
+                  `Server error (${xhr.status}): Unable to start video summarization.`
               )
             );
           }
@@ -127,7 +149,7 @@ function App() {
         xhr.onerror = () => {
           reject(
             new Error(
-              "Cannot connect to the backend. Make sure the API server is running."
+              "Network error while uploading video. Check that the backend server is reachable."
             )
           );
         };
@@ -135,17 +157,56 @@ function App() {
         xhr.send(formData);
       });
 
-      setSummary(data.summary || "No summary was generated.");
-      setTranscript(data.transcript || "");
+      const jobId = jobInit.job_id;
+
+      const finalResult = await new Promise((resolve, reject) => {
+        const checkStatus = async () => {
+          try {
+            const statusRes = await fetch(`${API_URL}/status/${jobId}`);
+            const statusData = await statusRes.json();
+
+            if (!statusRes.ok) {
+              throw new Error(statusData?.detail || "Failed to check job status.");
+            }
+
+            if (statusData.message) {
+              setStageMessage(statusData.message);
+            }
+
+            if (statusData.status === "completed") {
+              clearInterval(pollTimerRef.current);
+              pollTimerRef.current = null;
+              const resultRes = await fetch(`${API_URL}/result/${jobId}`);
+              const resultData = await resultRes.json();
+              if (!resultRes.ok) {
+                throw new Error(resultData?.detail || "Failed to fetch summary result.");
+              }
+              resolve(resultData);
+            } else if (statusData.status === "failed") {
+              clearInterval(pollTimerRef.current);
+              pollTimerRef.current = null;
+              reject(new Error(statusData.error || "Video processing failed."));
+            }
+          } catch (pollErr) {
+            clearInterval(pollTimerRef.current);
+            pollTimerRef.current = null;
+            reject(pollErr);
+          }
+        };
+
+        pollTimerRef.current = setInterval(checkStatus, 2000);
+        checkStatus();
+      });
+
+      setStageMessage("Summary completed.");
+      setSummary(finalResult.summary || "No summary was generated.");
+      setTranscript(finalResult.transcript || "");
       setSuccess(true);
     } catch (err) {
       console.error("Summarization error:", err);
-
-      setError(
-        err.message ||
-          "Cannot connect to the backend. Make sure FastAPI is running."
-      );
+      setError(err.message || "Unable to summarize the video.");
     } finally {
+      xhrRef.current = null;
       setLoading(false);
     }
   };
@@ -370,12 +431,12 @@ ${transcript}
                 <h3>
                   {uploadProgress < 100
                     ? `Uploading video (${uploadProgress}%)...`
-                    : "AI is analyzing your video"}
+                    : stageMessage || "AI is analyzing your video"}
                 </h3>
                 <p>
                   {uploadProgress < 100
                     ? "Sending your video to the backend server."
-                    : "Extracting audio, transcribing speech and generating your summary. This may take a few minutes."}
+                    : "Processing in background. You can wait here while we extract audio, transcribe, and summarize."}
                 </p>
               </div>
             </div>
